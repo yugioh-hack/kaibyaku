@@ -1857,7 +1857,7 @@ dependencies = [
 
 [[package]]
 name = "mdript-gui"
-version = "2.2.2"
+version = "2.3.0"
 dependencies = [
  "mdript-cli",
  "mdript-core",
