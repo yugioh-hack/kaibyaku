@@ -84,7 +84,7 @@ pub fn decode_hex<const N: usize>(hex: &[u8]) -> Option<[u8; N]> {
         return None;
     }
     let mut bytes = [0; N];
-    for (byte, pair) in bytes.iter_mut().zip(hex.chunks_exact(2)) {
+    for (byte, pair) in bytes.iter_mut().zip(hex.as_chunks::<2>().0) {
         *byte = digit(pair[0])? * 16 + digit(pair[1])?;
     }
     Some(bytes)
