@@ -120,30 +120,39 @@ pub(crate) fn parse_rows(html: &str) -> Vec<NameRow> {
         .collect()
 }
 
-fn allowed_url(value: &str) -> Result<(), String> {
+pub(crate) fn allowed_url_for(value: &str, authority: &str) -> Result<(), String> {
     let uri: ureq::http::Uri = value.parse().map_err(|_| "invalid URL")?;
     if uri.scheme_str() != Some("https")
-        || uri.host() != Some(HOST)
-        || uri.authority().is_none_or(|a| a.as_str() != HOST)
+        || uri.host().is_none()
+        || uri.authority().is_none_or(|a| a.as_str() != authority)
+        || authority.contains('@')
     {
-        return Err("公式DB以外のURLは使用できません".into());
+        return Err("指定した接続先の HTTPS URL が必要です".into());
     }
     Ok(())
 }
 
-fn redirect_url(current: &str, location: &str) -> Result<String, String> {
+pub(crate) fn redirect_url_for(
+    current: &str,
+    location: &str,
+    authority: &str,
+) -> Result<String, String> {
     let value = if location.starts_with("https://") {
         location.to_owned()
     } else if location.starts_with('/') && !location.starts_with("//") {
-        format!("https://{HOST}{location}")
+        format!("https://{authority}{location}")
     } else if !location.contains(':') && !location.starts_with('/') {
         let prefix = current.split('?').next().unwrap_or(current);
-        let prefix = prefix.rsplit_once('/').map_or(BASE, |(prefix, _)| prefix);
+        let path_start = "https://".len() + authority.len();
+        let prefix = prefix
+            .rfind('/')
+            .filter(|&i| i >= path_start)
+            .map_or(&prefix[..path_start], |i| &prefix[..i]);
         format!("{prefix}/{location}")
     } else {
         return Err("想定外のリダイレクト先です".into());
     };
-    allowed_url(&value)?;
+    allowed_url_for(&value, authority)?;
     Ok(value)
 }
 
@@ -173,7 +182,7 @@ impl HttpClient {
         let mut current = url.to_owned();
         for _ in 0..=10 {
             check_cancelled()?;
-            allowed_url(&current)?;
+            allowed_url_for(&current, HOST)?;
             if let Some(last) = self.last_request {
                 let remaining = INTERVAL.saturating_sub(last.elapsed());
                 if !remaining.is_zero() {
@@ -197,7 +206,7 @@ impl HttpClient {
                     .get("Location")
                     .and_then(|v| v.to_str().ok())
                     .ok_or("redirect without Location")?;
-                current = redirect_url(&current, location)?;
+                current = redirect_url_for(&current, location, HOST)?;
                 continue;
             }
             let mut bytes = Vec::new();
@@ -440,10 +449,10 @@ mod tests {
     #[test]
     fn redirect_host_and_scheme_are_rejected() {
         let base = format!("{BASE}card_search.action");
-        assert!(redirect_url(&base, "https://evil.example/path").is_err());
-        assert!(redirect_url(&base, "http://www.db.yugioh-card.com/path").is_err());
-        assert!(redirect_url(&base, "//evil.example/path").is_err());
-        assert!(redirect_url(&base, "/yugiohdb/card_search.action").is_ok());
+        assert!(redirect_url_for(&base, "https://evil.example/path", HOST).is_err());
+        assert!(redirect_url_for(&base, "http://www.db.yugioh-card.com/path", HOST).is_err());
+        assert!(redirect_url_for(&base, "//evil.example/path", HOST).is_err());
+        assert!(redirect_url_for(&base, "/yugiohdb/card_search.action", HOST).is_ok());
     }
 
     #[test]

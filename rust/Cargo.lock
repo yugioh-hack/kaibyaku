@@ -387,6 +387,7 @@ dependencies = [
  "image",
  "mdript-core",
  "regex",
+ "ring",
  "serde_json",
  "unicode-normalization",
  "ureq",
@@ -398,6 +399,18 @@ name = "mdript-core"
 version = "0.1.0"
 dependencies = [
  "image",
+ "ring",
+ "serde_json",
+]
+
+[[package]]
+name = "mdript-publish"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "mdript-core",
+ "regex",
+ "ring",
  "serde_json",
 ]
 

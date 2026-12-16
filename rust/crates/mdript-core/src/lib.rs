@@ -1,5 +1,7 @@
 const PRECISION_BITS: i32 = 32 - 8 - 2;
 const ART_BOXES: [(f64, f64, f64, f64); 2] = [(0.18, 0.22, 0.82, 0.38), (0.18, 0.50, 0.82, 0.62)];
+const CENTER_BOX: (f64, f64, f64, f64) = (0.20, 0.40, 0.50, 0.50);
+const HASH_SIZE: usize = 8;
 
 struct Gray {
     w: usize,
@@ -132,28 +134,29 @@ fn resize_filtered(src: &Gray, ow: usize, oh: usize, bilinear: bool) -> Gray {
 // phash.phash_hex: 32x32 の DCT の左上 8x8 を中央値で二値化
 fn phash(g: &Gray) -> String {
     let n = 32usize;
-    let m: Vec<f64> = (0..8)
+    let m: Vec<f64> = (0..HASH_SIZE)
         .flat_map(|k| {
             (0..n).map(move |i| {
                 2.0 * (std::f64::consts::PI * k as f64 * (2 * i + 1) as f64 / (2 * n) as f64).cos()
             })
         })
         .collect();
-    let mut t = vec![0f64; 8 * n];
-    for k in 0..8 {
+    let mut t = vec![0f64; HASH_SIZE * n];
+    for k in 0..HASH_SIZE {
         for j in 0..n {
             t[k * n + j] = (0..n).map(|i| m[k * n + i] * g.px[i * n + j] as f64).sum();
         }
     }
-    let mut low = [0f64; 64];
-    for k in 0..8 {
-        for l in 0..8 {
-            low[k * 8 + l] = (0..n).map(|j| t[k * n + j] * m[l * n + j]).sum();
+    let mut low = [0f64; HASH_SIZE * HASH_SIZE];
+    for k in 0..HASH_SIZE {
+        for l in 0..HASH_SIZE {
+            low[k * HASH_SIZE + l] = (0..n).map(|j| t[k * n + j] * m[l * n + j]).sum();
         }
     }
     let mut s = low;
     s.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let med = (s[31] + s[32]) / 2.0;
+    let middle = s.len() / 2;
+    let med = (s[middle - 1] + s[middle]) / 2.0;
     let mut v: u64 = 0;
     for x in low {
         v = (v << 1) | (x > med) as u64;
@@ -201,7 +204,7 @@ pub fn artwork_hash(
         ART_BOXES.to_vec()
     };
     if center && !coarse {
-        boxes.push((0.20, 0.40, 0.50, 0.50));
+        boxes.push(CENTER_BOX);
     }
     let mut result = String::new();
     for (x, y, z, v) in boxes {
@@ -269,3 +272,4 @@ pub mod decode;
 pub mod identify;
 pub mod language;
 pub mod layout;
+pub mod signed_hashes;

@@ -6,7 +6,7 @@ mod image_scope;
 mod migrate;
 use image_scope::{allow_input_images, allow_output_images};
 
-use mdript_cli::{learn, process, updater, updater_hash};
+use mdript_cli::{learn, process, remote_hashes, updater};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{
@@ -294,16 +294,10 @@ fn identify_one(
     Ok(json!({"result": result, "csv_error": summary["csv_error"]}))
 }
 
-fn catalog(dir: &Path) -> Result<mdript_core::catalog::Catalog, String> {
-    let user = fs::read_to_string(dir.join("card_hashes_user.json")).ok();
-    let names = fs::read_to_string(dir.join("card_names.json")).ok();
-    mdript_core::catalog::Catalog::bundled(user.as_deref(), names.as_deref())
-}
-
 /// カードIDの表示名（候補の一覧用）。
 #[tauri::command(async)]
 fn describe_cards(cids: Vec<String>) -> Result<Vec<Value>, String> {
-    let catalog = catalog(&user_dir()?)?;
+    let catalog = learn::load_catalog(&user_dir()?);
     Ok(cids
         .iter()
         .map(|cid| json!({"cid": cid, "name": catalog.display_name(cid, false)}))
@@ -319,7 +313,7 @@ fn search_cards(query: String) -> Result<Vec<Value>, String> {
     }
     let dir = user_dir()?;
     let known = learn::known_card_ids(&dir);
-    let catalog = catalog(&dir)?;
+    let catalog = learn::load_catalog(&dir);
     let mut hits: Vec<_> = catalog
         .names
         .iter()
@@ -402,106 +396,75 @@ fn remove_review_copy(paths: Vec<String>, output: String) -> Result<(), String> 
     Ok(())
 }
 
-fn update_message(result: &Value) -> Vec<String> {
-    let number = |key: &str| result[key].as_u64().unwrap_or(0);
-    let mut message = Vec::new();
-    if number("seeded") > 0 {
-        message.push(format!(
-            "収録シリーズ {} 個を記録しました（同梱ハッシュでカバー済み）",
-            number("seeded")
-        ));
+fn update_card_data(
+    fetch_hashes: impl FnOnce() -> Result<remote_hashes::Update, String>,
+    fetch_names: impl FnOnce() -> Result<usize, String>,
+) -> Value {
+    let mut lines = Vec::new();
+    let mut failed = false;
+    let mut download = false;
+    let hashes = fetch_hashes();
+    let names = if matches!(&hashes, Err(error) if error == CANCELLED) {
+        Err(CANCELLED.into())
+    } else {
+        fetch_names()
+    };
+    match hashes {
+        Ok(remote_hashes::Update::Disabled) => {}
+        Ok(remote_hashes::Update::Unchanged) => lines.push("照合データに変更はありません".into()),
+        Ok(remote_hashes::Update::Updated) => lines.push("照合データを更新しました".into()),
+        Err(error) if error == CANCELLED => {}
+        Err(error) => {
+            failed = true;
+            download = error.contains(updater::LATEST_HINT);
+            lines.push(format!("照合データの更新に失敗しました。{error}"));
+        }
     }
-    let failed = result["failed"].as_array().map_or(0, Vec::len);
-    if number("new_cards") > 0 || number("refreshed") > 0 {
-        let names: Vec<_> = result["pack_names"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .take(3)
-            .collect();
-        let packs = if names.is_empty() {
-            format!("{} 個", number("packs"))
-        } else {
-            names.join("、")
-        };
-        message.push(format!(
-            "新しいカード {} 件 / 再録カードの確認 {} 件 / イラスト {} 枚を追加（{packs}）{}",
-            number("new_cards"),
-            number("refreshed"),
-            number("new_hashes"),
-            if failed > 0 {
-                format!(" / 取得できなかったもの {failed} 件")
-            } else {
-                String::new()
-            }
-        ));
-    } else if failed > 0 {
-        // 1枚も取り込めなかったときに「新しいカードセットはありませんでした」と言わない
-        message.push(format!("カード画像を取得できませんでした（{failed} 件）"));
-    } else if number("seeded") == 0 {
-        message.push("新しいカードセットはありませんでした".into());
+    match names {
+        Ok(count) => lines.push(format!("カード名 {count} 件を取得しました")),
+        Err(error) if error == CANCELLED => lines.push("更新を中止しました".into()),
+        Err(error) => {
+            failed = true;
+            download |= error.contains(updater::LATEST_HINT);
+            lines.push(format!("カード名の更新に失敗しました。{error}"));
+        }
     }
-    if result["pack_list_failed"] == true {
-        message.push(
-            "収録シリーズの一覧を取得できなかったため、再録カードの確認は省略しました".into(),
-        );
+    let text = lines.join("\n");
+    if failed {
+        json!({"error": text, "download": download})
+    } else {
+        json!({"message": text})
     }
-    if result["skipped_packs"]
-        .as_array()
-        .is_some_and(|packs| !packs.is_empty())
-    {
-        message.push("収録数が多いシリーズがあったため、再録カードの確認は省略しました".into());
-    }
-    message
 }
 
-/// 取得の失敗が半分以上、または収録シリーズの一覧を取れなかったときは、最新版の確認を案内する。
-fn needs_update_hint(result: &Value) -> bool {
-    let number = |key: &str| result[key].as_u64().unwrap_or(0);
-    let failed = result["failed"].as_array().map_or(0, Vec::len) as u64;
-    result["pack_list_failed"] == true
-        || (failed > 0 && failed >= number("new_cards") + number("refreshed"))
-}
-
-/// Python 版と同じく、カード名を取得してから（hashes なら続けて）新しいカードセットを取り込む。
 #[tauri::command]
-fn start_update(app: AppHandle, busy: State<'_, Arc<Busy>>, hashes: bool) -> Result<(), String> {
+fn start_update(
+    app: AppHandle,
+    busy: State<'_, Arc<Busy>>,
+    names_only: Option<bool>,
+) -> Result<(), String> {
     let dir = user_dir()?;
     let guard = Busy::begin(&busy)?;
     thread::spawn(move || {
-        let _guard = guard;
         let progress_app = app.clone();
         updater::set_progress(Some(Box::new(move |message: &str| {
             let _ = progress_app.emit("update-progress", message);
         })));
-        let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<(String, bool), String> {
-            let count = updater::update_names(&dir)?;
-            let mut message = vec![format!("カード名 {count} 件を取得しました")];
-            let mut hint = false;
-            if hashes {
-                let result = updater_hash::update_new_sets_in(&dir, 4000)?;
-                message.extend(update_message(&result));
-                hint = needs_update_hint(&result);
-            }
-            let mut text = message.join(" / ");
-            if hint {
-                text.push_str("\n\n");
-                text.push_str(updater::UPDATE_HINT);
-            }
-            Ok((text, hint))
+        let payload = catch_unwind(AssertUnwindSafe(|| {
+            update_card_data(
+                || {
+                    if names_only == Some(true) {
+                        Ok(remote_hashes::Update::Disabled)
+                    } else {
+                        remote_hashes::update(&dir)
+                    }
+                },
+                || updater::update_names(&dir),
+            )
         }))
-        .unwrap_or_else(|_| Err("更新中に予期しないエラーが発生しました".into()));
+        .unwrap_or_else(|_| json!({"error": "更新中に予期しないエラーが発生しました"}));
         updater::set_progress(None);
-        // download: 画面が「ダウンロードページを開く」ボタンを出すか
-        let payload = match outcome {
-            Ok((message, download)) => json!({"message": message, "download": download}),
-            Err(error) if error == CANCELLED => json!({"message": "中止しました"}),
-            Err(error) => {
-                let download = error.contains(updater::LATEST_HINT);
-                json!({"error": error, "download": download})
-            }
-        };
+        drop(guard);
         let _ = app.emit("update-done", payload);
     });
     Ok(())
@@ -871,20 +834,21 @@ mod tests {
     }
 
     #[test]
-    fn update_message_matches_python_wording() {
-        let seeded = json!({"seeded":3,"new_cards":0,"refreshed":0,"new_hashes":0,"packs":0,
-            "pack_names":[],"failed":[],"pack_list_failed":false,"skipped_packs":[]});
-        assert_eq!(
-            update_message(&seeded),
-            vec!["収録シリーズ 3 個を記録しました（同梱ハッシュでカバー済み）"]
+    fn update_reports_both_results_when_either_fails() {
+        let first = update_card_data(|| Err(updater::UPDATE_HINT.into()), || Ok(7));
+        assert_eq!(first["download"], true);
+        assert!(first["error"].as_str().unwrap().contains("カード名 7 件"));
+        let second = update_card_data(
+            || Ok(remote_hashes::Update::Updated),
+            || Err("timeout".into()),
         );
-        let none = json!({"seeded":0,"new_cards":0,"refreshed":0,"new_hashes":0,"packs":0,
-            "pack_names":[],"failed":[],"pack_list_failed":false,"skipped_packs":[]});
-        assert_eq!(
-            update_message(&none),
-            vec!["新しいカードセットはありませんでした"]
+        assert_eq!(second["download"], false);
+        assert!(
+            second["error"]
+                .as_str()
+                .unwrap()
+                .contains("照合データを更新しました")
         );
-        assert!(!needs_update_hint(&none));
     }
 
     #[test]
@@ -892,27 +856,5 @@ mod tests {
         // explorer.exe に渡すので、https の素直なアドレスだけを許す
         assert!(DOWNLOAD_URL.starts_with("https://"));
         assert!(!DOWNLOAD_URL.contains(|c: char| c.is_whitespace() || "\"'&^%<>|".contains(c)));
-    }
-
-    #[test]
-    fn all_failed_is_reported_and_asks_for_a_newer_version() {
-        let all_failed = json!({"seeded":0,"new_cards":0,"refreshed":0,"new_hashes":0,"packs":0,
-            "pack_names":[],"failed":["1","2","3"],"pack_list_failed":false,"skipped_packs":[]});
-        assert_eq!(
-            update_message(&all_failed),
-            vec!["カード画像を取得できませんでした（3 件）"]
-        );
-        assert!(needs_update_hint(&all_failed));
-    }
-
-    #[test]
-    fn update_hint_follows_failure_ratio_and_pack_list() {
-        let mostly =
-            json!({"new_cards":1,"refreshed":0,"failed":["1","2"],"pack_list_failed":false});
-        assert!(needs_update_hint(&mostly));
-        let few = json!({"new_cards":9,"refreshed":0,"failed":["1"],"pack_list_failed":false});
-        assert!(!needs_update_hint(&few));
-        let list = json!({"new_cards":0,"refreshed":0,"failed":[],"pack_list_failed":true});
-        assert!(needs_update_hint(&list));
     }
 }

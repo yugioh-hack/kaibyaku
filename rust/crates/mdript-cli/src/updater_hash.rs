@@ -1,10 +1,10 @@
 use crate::{
-    learn::{loaded_hashes, read_object, save_hashes_checked},
+    learn::{baseline, loaded_hashes, read_object, save_hashes_checked},
     updater::{
         BASE, Fetch, HttpClient, check_cancelled, clean, install_cancel_handler, parse_rows, report,
     },
 };
-use mdript_core::{artwork_hash, decode::load_rgb_bytes};
+use mdript_core::{artwork_hash, catalog::SPECIAL_CIDS, decode::load_rgb_bytes};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::{
@@ -15,7 +15,6 @@ use std::{
 };
 
 const MAX_IMAGE_PIXELS: u64 = 4000 * 4000;
-const SPECIAL: [&str; 5] = ["5224", "5271", "5272", "5273", "5274"];
 
 fn re(source: &str) -> Regex {
     Regex::new(source).expect("static updater expression")
@@ -160,7 +159,7 @@ fn update_hashes(
             .into_iter()
             .map(|image| {
                 let bounds = [0, 0, image.width() as i64, image.height() as i64];
-                artwork_hash(&image, bounds, false, SPECIAL.contains(&cid.as_str()))
+                artwork_hash(&image, bounds, false, SPECIAL_CIDS.contains(&cid.as_str()))
             })
             .collect();
         let Ok(card_hashes) = card_hashes else {
@@ -368,7 +367,8 @@ pub fn run(args: Vec<OsString>) -> Result<(), String> {
         .ok_or("card_names.json has no cards")?;
     let user_file = user_dir.join("card_hashes_user.json");
     let user = read_object(&user_file);
-    let (mut hashes, packs) = loaded_hashes(user.as_ref())?;
+    let base = baseline(crate::remote_hashes::load(&user_dir));
+    let (mut hashes, packs) = loaded_hashes(base.clone(), user.as_ref());
     let mut fetch = HttpClient::new();
     let result = if let Some(pid) = verify_pack {
         let members = fetch_pack_cards(&mut fetch, &pid)?;
@@ -387,14 +387,14 @@ pub fn run(args: Vec<OsString>) -> Result<(), String> {
         unreachable!("handled by update_new_sets_in")
     };
     check_cancelled()?;
-    save_hashes_checked(&user_file, &hashes, &packs, check_cancelled)?;
+    save_hashes_checked(&user_file, &base, &hashes, &packs, check_cancelled)?;
     println!("{result}");
     Ok(())
 }
 
 /// 新しいカードと収録シリーズのハッシュを取り込み、user_dir の card_hashes_user.json を置き換える。
 /// 先に update_names で card_names.json を保存しておく必要がある。結果の集計を返す。
-pub fn update_new_sets_in(user_dir: &std::path::Path, max_cards: usize) -> Result<Value, String> {
+fn update_new_sets_in(user_dir: &std::path::Path, max_cards: usize) -> Result<Value, String> {
     let user_dir = crate::paths::validate_user_data(user_dir)?;
     let names = read_object(&user_dir.join("card_names.json"))
         .ok_or("card_names.json is required; run update-names first")?;
@@ -403,7 +403,8 @@ pub fn update_new_sets_in(user_dir: &std::path::Path, max_cards: usize) -> Resul
         .ok_or("card_names.json has no cards")?;
     let user_file = user_dir.join("card_hashes_user.json");
     let user = read_object(&user_file);
-    let (mut hashes, mut packs) = loaded_hashes(user.as_ref())?;
+    let base = baseline(crate::remote_hashes::load(&user_dir));
+    let (mut hashes, mut packs) = loaded_hashes(base.clone(), user.as_ref());
     let mut fetch = HttpClient::new();
     let result = update_new_sets(
         &mut fetch,
@@ -414,7 +415,7 @@ pub fn update_new_sets_in(user_dir: &std::path::Path, max_cards: usize) -> Resul
         &check_cancelled,
     )?;
     check_cancelled()?;
-    save_hashes_checked(&user_file, &hashes, &packs, check_cancelled)?;
+    save_hashes_checked(&user_file, &base, &hashes, &packs, check_cancelled)?;
     Ok(result)
 }
 
@@ -633,7 +634,7 @@ mod tests {
             &check,
         )
         .and_then(|summary| {
-            save_hashes_checked(&path, &hashes, &packs, check)?;
+            save_hashes_checked(&path, &baseline(None), &hashes, &packs, check)?;
             Ok(summary)
         });
         assert_eq!(result.unwrap_err(), "更新を中断しました");

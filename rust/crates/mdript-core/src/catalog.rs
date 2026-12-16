@@ -1,8 +1,8 @@
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
-const SPECIAL: [&str; 5] = ["5224", "5271", "5272", "5273", "5274"];
-const BUNDLED: &str = include_str!("../../../../data/card_hashes.json");
+pub const SPECIAL_CIDS: [&str; 5] = ["5224", "5271", "5272", "5273", "5274"];
+pub const BUNDLED: &str = include_str!("../../../../data/card_hashes.json");
 #[derive(Clone, Debug)]
 struct Row {
     cid: String,
@@ -16,13 +16,33 @@ pub struct Catalog {
     pub names: HashMap<String, HashMap<String, String>>,
 }
 
-fn valid_hash(v: &Value) -> Option<&str> {
+pub fn valid_hash(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| {
         [32, 48].contains(&s.len())
             && s.bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     })
 }
+
+pub fn merge_hashes(hashes: &mut Map<String, Value>, extra: &Map<String, Value>) {
+    for (cid, values) in extra {
+        let current = hashes
+            .entry(cid.clone())
+            .or_insert_with(|| Value::Array(vec![]));
+        if !current.is_array() {
+            *current = Value::Array(vec![]);
+        }
+        if let Some(values) = values.as_array() {
+            let current = current.as_array_mut().unwrap();
+            for value in values.iter().filter(|value| valid_hash(value).is_some()) {
+                if !current.contains(value) {
+                    current.push(value.clone());
+                }
+            }
+        }
+    }
+}
+
 impl Catalog {
     pub fn bundled(user_hashes: Option<&str>, names: Option<&str>) -> Result<Self, String> {
         Self::from_json(BUNDLED, user_hashes, names)
@@ -43,23 +63,12 @@ impl Catalog {
             .filter(|u| u["meta"]["format"] == 2)
             && let Some(extra) = u["hashes"].as_object()
         {
-            for (cid, hs) in extra {
-                let current = hashes
-                    .entry(cid.clone())
-                    .or_insert_with(|| Value::Array(vec![]));
-                if !current.is_array() {
-                    *current = Value::Array(vec![]);
-                }
-                if let Some(hs) = hs.as_array() {
-                    let cur = current.as_array_mut().unwrap();
-                    for h in hs.iter().filter(|h| valid_hash(h).is_some()) {
-                        if !cur.contains(h) {
-                            cur.push(h.clone());
-                        }
-                    }
-                }
-            }
+            merge_hashes(&mut hashes, extra);
         }
+        Ok(Self::from_hashes(&hashes, names))
+    }
+
+    pub fn from_hashes(hashes: &Map<String, Value>, names: Option<&str>) -> Self {
         let mut out = Self::default();
         for (cid, hs) in hashes {
             if let Some(hs) = hs.as_array() {
@@ -67,7 +76,7 @@ impl Catalog {
                     out.rows.push(Row {
                         upper: u64::from_str_radix(&h[..16], 16).unwrap(),
                         lower: u64::from_str_radix(&h[16..32], 16).unwrap(),
-                        center: if h.len() == 48 && SPECIAL.contains(&cid.as_str()) {
+                        center: if h.len() == 48 && SPECIAL_CIDS.contains(&cid.as_str()) {
                             u64::from_str_radix(&h[32..], 16).ok()
                         } else {
                             None
@@ -92,7 +101,7 @@ impl Catalog {
                 }
             }
         }
-        Ok(out)
+        out
     }
     pub fn hash_count(&self) -> usize {
         self.rows.len()
@@ -185,7 +194,7 @@ impl Catalog {
         let threshold = rows[(rows.len().min(256)) - 1].0;
         rows.retain(|r| r.0 <= threshold);
         if !coarse
-            && SPECIAL.contains(&self.rows[rows[0].1].cid.as_str())
+            && SPECIAL_CIDS.contains(&self.rows[rows[0].1].cid.as_str())
             && let Some(mid) = center().and_then(|s| u64::from_str_radix(&s, 16).ok())
         {
             let family = rows[0].0;
@@ -194,7 +203,7 @@ impl Catalog {
             let mut seen = HashSet::new();
             for &(d, i) in &rows {
                 let r = &self.rows[i];
-                if SPECIAL.contains(&r.cid.as_str()) {
+                if SPECIAL_CIDS.contains(&r.cid.as_str()) {
                     let total = d + r.center.map_or(32, |v| (v ^ mid).count_ones());
                     if let Some(v) = totals.iter_mut().find(|v| v.0 == r.cid) {
                         v.1 = v.1.min(total);

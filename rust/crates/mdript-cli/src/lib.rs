@@ -8,6 +8,7 @@ pub mod hash_cli;
 pub mod learn;
 mod paths;
 pub mod process;
+pub mod remote_hashes;
 pub mod updater;
 pub mod updater_hash;
 

@@ -18,7 +18,7 @@ cargo build --release --manifest-path rust/Cargo.toml --locked --bin mdript-cli
 rust/target/release/mdript-cli.exe identify C:/images --output C:/tmp/mdript-rust-output --user-data C:/tmp/mdript-rust-user --format both
 ```
 
-`--output`と`--user-data`には**互いに重ならない絶対ディレクトリ**を指定します。後者は省略可能なコピー済み`card_names.json`と`card_hashes_user.json`の読み取り先で、存在しなくても動きます。普段の`%APPDATA%/mdript`は読み書きせず、その場所を指定しても拒否します。
+`--output`と`--user-data`には**互いに重ならない絶対ディレクトリ**を指定します。後者は省略可能なコピー済みの`card_names.json`・`card_hashes_user.json`・`card_hashes_remote.signed`の読み取り先で、存在しなくても動きます。普段の`%APPDATA%/mdript`は読み書きせず、その場所を指定しても拒否します。
 
 画像1枚の照合用ハッシュは、隔離したユーザーデータへ追加できます:
 
@@ -42,7 +42,7 @@ rust/target/release/mdript-cli.exe update-hashes --user-data C:/tmp/mdript-rust-
 
 初回は公式DBの収録シリーズ一覧を取り込み済みとして記録し、未登録カードだけを取得します。次回以降は新しいシリーズ内の再録カードも確認します。`--max-cards N`は再録の上限（既定4000）です。`--verify-pack PID`は1シリーズだけの限定検証用で、通常の更新では使いません。画像は既存のローカル入力と同じ復号上限に加え、幅×高さが4000×4000画素以下に制限します。Ctrl+Cを受けると取得を止め、ハッシュDBを書き換えません。
 
-初回に取り込み済みとしたシリーズは、未登録カードのページで同じIDが見つかっても再取得しません。初回・新カード・再録・一覧取得失敗・件数上限の固定データ5分岐はPython版の結果と一致しました。中断時は残りのカードを失敗件数に加えず、既存のハッシュDBを保持します。書き込みを伴う3コマンドの`--user-data`は、親ディレクトリとジャンクションを解決し、Windowsでは大文字小文字を区別せず`%APPDATA%/mdript`との重なりを拒否します。保存は一時ファイルから標準の`fs::rename`で置き換えます。
+初回に取り込み済みとしたシリーズは、未登録カードのページで同じIDが見つかっても再取得しません。初回・新カード・再録・一覧取得失敗・件数上限の固定データ5分岐はPython版の結果と一致しました。中断時は残りのカードを失敗件数に加えず、既存のハッシュDBを保持します。書き込みを伴う3コマンドの`--user-data`は、親ディレクトリとジャンクションを解決し、Windowsでは大文字小文字を区別せず`%APPDATA%/mdript`とその配下を拒否します。保存は一時ファイルから標準の`fs::rename`で置き換えます。
 
 HTTPには`ureq 3.4.2`のRustls・gzip既定構成を使います。同期型で依存が比較的小さく、TLSのためのCMake・NASMを必要としません。公式ホストのHTTPS以外とその外へのリダイレクトを拒否し、展開後32MiBの応答上限、1要求ごと0.4秒以上の間隔、最大3回の再試行を設けています。取得が完了してから一時ファイルを置き換えるため、中断で一部だけのカード名を保存しません。
 

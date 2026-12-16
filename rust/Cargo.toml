@@ -1,10 +1,11 @@
 [workspace]
-members = ["crates/mdript-core", "crates/mdript-cli"]
+members = ["crates/mdript-core", "crates/mdript-cli", "crates/mdript-publish"]
 resolver = "2"
 
 [workspace.dependencies]
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+ring = "=0.17.14"
 
 [profile.release]
 opt-level = 3

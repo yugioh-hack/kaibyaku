@@ -118,7 +118,7 @@ function startIdentify(args: Record<string, unknown>) {
   );
 }
 
-function startUpdate(hashes: boolean) {
+function startUpdate(namesOnly: boolean) {
   if (busy) throw "いま処理中です。終わるまでお待ちください。";
   busy = true;
   let n = 0;
@@ -139,16 +139,15 @@ function startUpdate(hashes: boolean) {
     data.names = 12345;
     data.english_names = 12000;
     data.names_fetched = new Date().toISOString();
-    if (hashes) data.hashes += 48;
     emit("update-done", {
-      message: hashes ? "カード名 12345 件を取得しました / 新しいカードセットはありませんでした" : "カード名 12345 件を取得しました",
+      message: namesOnly ? "カード名 12345 件を取得しました" : "照合データに変更はありません\nカード名 12345 件を取得しました",
     });
   };
   timers.push(
     window.setInterval(() => {
       n++;
       if (n > 5) return finish?.(false);
-      emit("update-progress", n < 4 ? `カード名を取得中... ${n * 2000} 件` : "新しいカードセットを確認中...");
+      emit("update-progress", !namesOnly && n === 1 ? "照合データを取得中..." : `カード名を取得中... ${n * 2000} 件`);
     }, 400),
   );
 }
@@ -188,7 +187,7 @@ export async function invoke(command: string, args: Record<string, unknown> = {}
     case "start_identify":
       return startIdentify(args);
     case "start_update":
-      return startUpdate(Boolean(args.hashes));
+      return startUpdate(Boolean(args.namesOnly));
     case "stop":
       finish?.(true);
       return;

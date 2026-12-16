@@ -1,0 +1,12 @@
+[package]
+name = "mdript-publish"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+mdript-core = { path = "../mdript-core" }
+serde_json.workspace = true
+ring.workspace = true
+chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
+regex = "1"

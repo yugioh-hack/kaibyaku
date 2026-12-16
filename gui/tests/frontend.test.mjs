@@ -92,3 +92,21 @@ async function lockedSettings() {
 
 
 test("処理中は詳細画面を含む設定をロックし開く操作は残す", lockedSettings);
+
+test("照合できなかった結果からカードデータ更新を実行できる", async () => {
+  const template = source.match(/<div class="filters">[\s\S]*?<\/div>/)[0];
+  const { code } = compile(template, { mode: "function" });
+  const ssrRender = new Function("require", code)(createRequire(import.meta.url));
+  for (const [review, notCard, busy, shown] of [
+    [0, 0, null, false],
+    [1, 0, null, true],
+    [0, 1, null, true],
+    [1, 0, "identify", false],
+  ]) {
+    const html = await renderToString(createSSRApp({
+      ssrRender,
+      setup: () => ({ FILTERS: [], counts: { 要確認: review, カードなし: notCard }, busy }),
+    }));
+    assert.equal(html.includes("カードデータ更新"), shown);
+  }
+});

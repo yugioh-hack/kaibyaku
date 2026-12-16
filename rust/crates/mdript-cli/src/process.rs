@@ -862,7 +862,7 @@ fn failure_result(path: &Path, error: String) -> Value {
 pub fn run(args: Vec<OsString>) -> Result<(), String> {
     if args.len() == 1 && args[0] == "--help" {
         println!(
-            "mdript-cli identify PATH... --output ABS_DIR --user-data ABS_DIR [--format webp|png|both] [--quality 1..100] [--resolution auto|fixed|WxH] [--card|--box L T R B] [--english name|ja|off] [--split none|en|both] [--detail folder|suffix] [--workers 1..256] [--dry-run] [--no-csv] [--keep-duplicates] [--no-rounded] [--no-recursive] [--no-review] [--no-not-card]\nUser data is optional read-only copied card_names.json/card_hashes_user.json. No implicit APPDATA access. JSON summary on stdout; errors exit 1."
+            "mdript-cli identify PATH... --output ABS_DIR --user-data ABS_DIR [--format webp|png|both] [--quality 1..100] [--resolution auto|fixed|WxH] [--card|--box L T R B] [--english name|ja|off] [--split none|en|both] [--detail folder|suffix] [--workers 1..256] [--dry-run] [--no-csv] [--keep-duplicates] [--no-rounded] [--no-recursive] [--no-review] [--no-not-card]\nUser data is optional read-only copied card_names.json/card_hashes_user.json/card_hashes_remote.signed. No implicit APPDATA access. JSON summary on stdout; errors exit 1."
         );
         return Ok(());
     }
@@ -903,9 +903,7 @@ pub fn identify_files(
     on_result: &(dyn Fn(usize, usize, &Value) + Sync),
 ) -> Result<Value, String> {
     let started = Instant::now();
-    let user = fs::read_to_string(o.user_data.join("card_hashes_user.json")).ok();
-    let names = fs::read_to_string(o.user_data.join("card_names.json")).ok();
-    let catalog = Catalog::bundled(user.as_deref(), names.as_deref())?;
+    let catalog = crate::learn::load_catalog(&o.user_data);
     let sequencer = Sequencer::default();
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);

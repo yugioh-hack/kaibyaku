@@ -59,7 +59,6 @@ let config: Config = {};
 // ---- 画面の状態 ----
 const data = ref<DataSummary>({ cards: 0, hashes: 0, names: 0, english_names: 0, names_fetched: "" });
 const busy = ref<"identify" | "update" | null>(null);
-const updateOpen = ref(false);
 const updateProgress = ref("");
 const status = ref("");
 const done = ref(0);
@@ -322,7 +321,7 @@ async function register(cid: string) {
 }
 
 function onKey(e: KeyboardEvent) {
-  if (e.key === "Escape" && selected.value !== null && !updateOpen.value) closePanel();
+  if (e.key === "Escape" && selected.value !== null && busy.value !== "update") closePanel();
 }
 
 // ---- 入力 ----
@@ -411,6 +410,7 @@ async function openOutput() {
 
 async function stop() {
   status.value = "中止しています...";
+  if (busy.value === "update") updateProgress.value = status.value;
   try {
     await invoke("stop");
   } catch (e) {
@@ -419,23 +419,16 @@ async function stop() {
 }
 
 // ---- カードデータ更新 ----
-async function runUpdate(hashes: boolean) {
+async function runUpdate(namesOnly = false) {
   if (await guardBusy()) return;
   updateProgress.value = "";
   busy.value = "update";
-  updateOpen.value = true;
   try {
-    await invoke("start_update", { hashes });
+    await invoke("start_update", { namesOnly });
   } catch (e) {
     busy.value = null;
-    updateOpen.value = false;
     await message(String(e), "warning");
   }
-}
-
-async function openUpdate() {
-  if (await guardBusy()) return;
-  updateOpen.value = true;
 }
 
 async function offerFirstFetch() {
@@ -444,7 +437,7 @@ async function offerFirstFetch() {
     const yes = await ask(
       "英語名のデータがありません。\n「英語名で保存」を選んでも、英語版は日本語名で保存されます。\n\n公式データベースから日本語名・英語名を再取得しますか？",
     );
-    if (yes) await runUpdate(false);
+    if (yes) await runUpdate(true);
     return;
   }
   if (data.value.names > 0 || config.asked_names) return;
@@ -453,7 +446,7 @@ async function offerFirstFetch() {
   const yes = await ask(
     "カード名のデータがまだありません。\nこのまま使うと、ファイル名がカードIDになります。\n\n公式データベースからカード名を取得しますか？（30秒ほど）",
   );
-  if (yes) await runUpdate(false);
+  if (yes) await runUpdate(true);
 }
 
 // ---- イベント ----
@@ -499,7 +492,6 @@ function onUpdateProgress(text: string) {
 
 async function onUpdateDone(d: UpdateDone) {
   busy.value = null;
-  updateOpen.value = false;
   await refreshData();
   if (closing.value) return;
   if (d.error) status.value = "エラーが発生しました";
@@ -611,7 +603,7 @@ onBeforeUnmount(() => {
         <span class="sep">/</span>
         <span :class="{ warn: data.names === 0 }">{{ namesText }}</span>
       </div>
-      <button :disabled="!!busy" @click="openUpdate">カードデータ更新</button>
+      <button :disabled="!!busy" @click="runUpdate()">カードデータ更新</button>
     </header>
 
     <section class="input">
@@ -696,6 +688,11 @@ onBeforeUnmount(() => {
           >
             {{ f }} {{ counts[f] }}
           </button>
+          <button
+            v-if="counts['要確認'] + counts['カードなし'] > 0 && busy !== 'identify'"
+            :disabled="!!busy"
+            @click="runUpdate()"
+          >カードデータ更新</button>
         </div>
         <div class="head row">
           <span></span>
@@ -775,29 +772,13 @@ onBeforeUnmount(() => {
       </aside>
     </div>
 
-    <div v-if="updateOpen" class="overlay">
+    <div v-if="busy === 'update'" class="overlay">
       <div class="dialog" role="dialog" aria-label="カードデータ更新">
-        <template v-if="busy === 'update'">
-          <div class="busy-text">{{ updateProgress || "準備中..." }}</div>
-          <div class="meter waiting"><div class="fill"></div></div>
-          <div class="dialog-actions">
-            <button class="danger" @click="stop">中止</button>
-          </div>
-        </template>
-        <template v-else>
-          <div class="dialog-title">カードデータ更新</div>
-          <div class="dialog-actions column">
-            <div class="update-choice">
-              <button aria-describedby="update-names-description" @click="runUpdate(false)">カード名を取得</button>
-              <p id="update-names-description">保存名に使う日本語名・英語名を更新します。</p>
-            </div>
-            <div class="update-choice">
-              <button aria-describedby="update-cards-description" @click="runUpdate(true)">新しいカードセットを取り込む</button>
-              <p id="update-cards-description">新カードや再録イラストの判定用データを追加します。カード名も更新します。</p>
-            </div>
-            <button class="plain" @click="updateOpen = false">閉じる</button>
-          </div>
-        </template>
+        <div class="busy-text">{{ updateProgress || "準備中..." }}</div>
+        <div class="meter waiting"><div class="fill"></div></div>
+        <div class="dialog-actions">
+          <button class="danger" @click="stop">中止</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1279,23 +1260,6 @@ input[type="checkbox"] {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
-}
-.dialog-actions.column {
-  flex-direction: column;
-}
-.update-choice {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.update-choice + .update-choice {
-  margin-top: 8px;
-}
-.update-choice p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
 }
 .busy-text {
   min-height: 1.4em;
